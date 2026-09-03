@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 1 — The Drizzle/Neon toolchain</title>
+<link rel="stylesheet" href="../assets/lesson.css">
+</head>
+<body>
+<div class="page">
+
+<div class="kicker">Lesson 1 · rag-video-search database layer</div>
+<h1>What did that install command actually give you?</h1>
+<p class="lede">You ran two commands. Before writing a single line of schema, know what each piece does and why this app needs it.</p>
+
+<pre><code>npm i drizzle-orm@rc @neondatabase/serverless dotenv
+npm i -D drizzle-kit@rc tsx</code></pre>
+
+<h2>The five packages</h2>
+
+<table class="pkg-table">
+<tr><th>Package</th><th>Where it runs</th><th>What it's for</th></tr>
+<tr>
+  <td><code>drizzle-orm</code></td>
+  <td>your app, at runtime</td>
+  <td>The ORM itself — lets you define a schema in TypeScript and write type-safe queries against it instead of raw SQL strings.</td>
+</tr>
+<tr>
+  <td><code>@neondatabase/serverless</code></td>
+  <td>your app, at runtime</td>
+  <td>Neon's own driver. Talks to Postgres over <strong>HTTP</strong> (or WebSockets) instead of a raw TCP socket, because Next.js serverless/edge functions on Vercel can't hold a long-lived TCP connection open the way a normal server can.</td>
+</tr>
+<tr>
+  <td><code>dotenv</code></td>
+  <td>your app / scripts, at runtime</td>
+  <td>Loads <code>DATABASE_URL</code> and other secrets from a <code>.env</code> file into <code>process.env</code> — so the connection string never gets hardcoded into source.</td>
+</tr>
+<tr>
+  <td><code>drizzle-kit</code></td>
+  <td><code>-D</code>: dev-time only, CLI</td>
+  <td>The migration tool. Diffs your TypeScript schema against the real database and generates/applies the SQL to reconcile them. Never imported by your app — only run from the terminal.</td>
+</tr>
+<tr>
+  <td><code>tsx</code></td>
+  <td><code>-D</code>: dev-time only, CLI</td>
+  <td>Runs <code>.ts</code> files directly (e.g. a seed script) without a separate compile step. drizzle-kit and ad-hoc scripts need this since Node can't execute TypeScript natively.</td>
+</tr>
+</table>
+
+<p class="footnote">Notice the split: the first three ship inside your deployed app (<code>dependencies</code>); the last two are tools you run locally or in CI (<code>devDependencies</code>). That's why the command is two separate <code>npm i</code> calls.</p>
+
+<h2>Why <code>@rc</code>?</h2>
+<p><code>drizzle-orm</code> and <code>drizzle-kit</code> are pinned to <code>@rc</code> — the release-candidate line for Drizzle's upcoming v1.0. This matters for you specifically: <strong>most tutorials and blog posts you'll find online target the stable v0.x API</strong>, which differs in places (e.g. a reworked casing API landed as a breaking change in the RC line). When something in a tutorial doesn't match what you see in your editor's autocomplete, suspect a version mismatch before assuming you did something wrong.</p>
+<p class="cite"><a href="https://orm.drizzle.team/docs/latest-releases" target="_blank" rel="noopener">Drizzle ORM — Latest releases</a></p>
+
+<h2>How the pieces connect</h2>
+<p>Two different "shapes" of code use these packages:</p>
+
+<div class="card">
+<h3>1. Runtime connection (inside your Next.js app)</h3>
+<pre><code>import { drizzle } from 'drizzle-orm/neon-http';
+import { neon } from '@neondatabase/serverless';
+
+const sql = neon(process.env.DATABASE_URL!);
+export const db = drizzle({ client: sql });</code></pre>
+<p class="footnote">This is what your route handlers and server components import to run queries against Neon over HTTP.</p>
+</div>
+
+<div class="card">
+<h3>2. Config for the CLI (drizzle-kit, run from your terminal)</h3>
+<pre><code>// drizzle.config.ts
+import 'dotenv/config';
+import { defineConfig } from 'drizzle-kit';
+
+export default defineConfig({
+  schema: './src/db/schema.ts',
+  out: './drizzle',
+  dialect: 'postgresql',
+  dbCredentials: { url: process.env.DATABASE_URL! },
+});</code></pre>
+<p class="footnote">This is what <code>drizzle-kit</code> reads when you run it — it needs its own connection details because it talks to Postgres directly to inspect and migrate schema, separate from how your app connects at runtime.</p>
+</div>
+
+<p>This is also where <code>tsx</code> comes in: <code>drizzle.config.ts</code> and your schema files are TypeScript, and <code>drizzle-kit</code> shells out through <code>tsx</code> to execute them without you compiling anything by hand.</p>
+
+<h2>The three migration commands you'll choose between</h2>
+<ul>
+  <li><code>drizzle-kit push</code> — diffs your schema against the live DB and applies changes immediately. Fast, no migration files. Good for early prototyping when the schema is still moving.</li>
+  <li><code>drizzle-kit generate</code> — writes a versioned <code>.sql</code> migration file into <code>./drizzle</code> without applying it. Good once you want a reviewable, committable history of schema changes.</li>
+  <li><code>drizzle-kit migrate</code> — applies the migration files that <code>generate</code> already produced. This is what you'd run in CI/deploy.</li>
+</ul>
+<p>For this app: expect to use <code>push</code> while you're still shaping the content/chunks/users tables, then switch to <code>generate</code> + <code>migrate</code> once the schema stabilizes and you want it version-controlled.</p>
+
+<h2>Check yourself</h2>
+
+<div class="quiz" data-answer="1">
+  <p class="q">Why does this app use <code>@neondatabase/serverless</code> instead of a normal Postgres driver like <code>pg</code>?</p>
+  <div class="options">
+    <button class="opt" data-correct="false">Because Drizzle only supports Neon, not other Postgres providers</button>
+    <button class="opt" data-correct="true">Because Next.js serverless/edge functions can't hold a long-lived TCP connection open, so Neon's driver talks over HTTP instead</button>
+    <button class="opt" data-correct="false">Because <code>pg</code> doesn't support TypeScript</button>
+    <button class="opt" data-correct="false">Because <code>@neondatabase/serverless</code> is faster at running SQL joins</button>
+  </div>
+  <div class="feedback"></div>
+</div>
+
+<div class="quiz">
+  <p class="q">Which command would you run to get a reviewable <code>.sql</code> file for a schema change, without applying it yet?</p>
+  <div class="options">
+    <button class="opt" data-correct="false"><code>drizzle-kit push</code></button>
+    <button class="opt" data-correct="true"><code>drizzle-kit generate</code></button>
+    <button class="opt" data-correct="false"><code>drizzle-kit migrate</code></button>
+    <button class="opt" data-correct="false"><code>drizzle-kit studio</code></button>
+  </div>
+  <div class="feedback"></div>
+</div>
+
+<h2>Read next</h2>
+<p>Primary source for everything above: <a href="https://orm.drizzle.team/docs/get-started/neon-new" target="_blank" rel="noopener">Drizzle ORM — Get Started with Neon</a>. Read the "Connect Drizzle ORM to your database" and "Applying changes to the database" sections — they're short.</p>
+
+<div class="ask-agent">
+  Stuck, or want to go deeper on any of this (e.g. HTTP vs WebSocket driver, why <code>dbCredentials</code> is separate from your app's connection)? Ask your agent — that's what it's there for.
+</div>
+
+<nav class="lesson-links">
+  <span>← (first lesson)</span>
+  <span>Next: schema design for content/chunks/users →</span>
+</nav>
+
+</div>
+
+<script>
+document.querySelectorAll('.quiz').forEach(function (quiz) {
+  var fb = quiz.querySelector('.feedback');
+  quiz.querySelectorAll('button.opt').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var correct = btn.getAttribute('data-correct') === 'true';
+      quiz.querySelectorAll('button.opt').forEach(function (b) { b.classList.remove('correct', 'incorrect'); });
+      btn.classList.add(correct ? 'correct' : 'incorrect');
+      fb.textContent = correct
+        ? 'Correct.'
+        : 'Not quite — look again at the row for this package above.';
+      fb.className = 'feedback show ' + (correct ? 'correct' : 'incorrect');
+    });
+  });
+});
+</script>
+
+</body>
+</html>
